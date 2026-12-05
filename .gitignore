@@ -13,7 +13,6 @@ uv.lock
 
 # Orther
 backup/
-docs/
 
 # 报告输出 (跑一次 pytest --live-report-path 就会生成)
 output/
@@ -21,5 +20,4 @@ report.html
 _preview.html
 
 .vscode
-tests/
 tools/
