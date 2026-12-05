@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pytest report</title>
+<script>var RPT_VERSION="0.3.0";var RPT_LANG="en";
+try{if(localStorage.getItem("rpt-theme")==="dark"){document.documentElement.className="rpt-dark";}}catch(e){}</script>
+<script>/* pytest-live-report — report client
+   The file is written while pytest runs: cases appear in the DOM as they
+   finish, then this script runs once at load. Everything is therefore derived
+   from the DOM (no in-memory source of truth), so a truncated report still
+   renders correctly.
+
+   Card attributes this script relies on (emitted by the Python side):
+     <section class="rpt-case" data-rpt-status="passed|failed|skipped"
+                             data-rpt-name="<searchable text>"
+                             data-rpt-duration="12.34">
+     <div class="rpt-case-head"> … <span class="rpt-dur">12.34s</span></div>
+     <div class="rpt-case-body"> … </div>
+   Case ids: the trailing "[data-rpt-case=...]" carries the nodeid. */
+(function () {
+  "use strict";
+
+  var ORDER = ["passed", "failed", "skipped"];
+  var COLOR = { passed: "var(--ok)", failed: "var(--err)", skipped: "var(--skip)" };
+  var LABEL = { passed: "Passed", failed: "Failed", skipped: "Skipped" };
+  var filter = "all";
+  var query = "";
+
+  function $(sel) { return document.querySelector(sel); }
+  function $$(sel) { return [].slice.call(document.querySelectorAll(sel)); }
+
+  /* ---------- filter + search ---------- */
+
+  function matches(el) {
+    if (filter !== "all" && el.getAttribute("data-rpt-status") !== filter) return false;
+    if (!query) return true;
+    var hay = (el.getAttribute("data-rpt-name") || "").toLowerCase();
+    return hay.indexOf(query) !== -1;
+  }
+
+  function applyFilter() {
+    var cases = $$(".rpt-case");
+    var shown = 0;
+    for (var i = 0; i < cases.length; i++) {
+      var hit = matches(cases[i]);
+      cases[i].style.display = hit ? "" : "none";
+      if (hit) shown++;
+    }
+    var empty = $("#rpt-empty");
+    if (empty) empty.style.display = (cases.length && !shown) ? "block" : "none";
+    return shown;
+  }
+
+  /* ---------- counts + pie ---------- */
+
+  function tally() {
+    var out = { passed: 0, failed: 0, skipped: 0, total: 0 };
+    var cases = $$(".rpt-case");
+    for (var i = 0; i < cases.length; i++) {
+      var s = cases[i].getAttribute("data-rpt-status");
+      if (out.hasOwnProperty(s)) out[s]++;
+      out.total++;
+    }
+    return out;
+  }
+
+  function updateCounts() {
+    var c = tally();
+    var btns = $$("[data-rpt-filter]");
+    for (var i = 0; i < btns.length; i++) {
+      var key = btns[i].getAttribute("data-rpt-filter");
+      var n = key === "all" ? c.total : c[key];
+      var b = btns[i].querySelector("b");
+      if (b) b.textContent = n;
+    }
+    drawPie(c);
+    var totals = $("#rpt-totals");
+    if (totals) {
+      totals.innerHTML = "<b>" + c.total + "</b>test" + (c.total === 1 ? "" : "s");
+    }
+  }
+
+  function drawPie(c) {
+    var svg = $("#rpt-pie");
+    if (!svg) return;
+    svg.innerHTML = "";
+    var r = 15.9155;                       // circumference = 100
+    var ring = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    ring.setAttribute("cx", "21"); ring.setAttribute("cy", "21");
+    ring.setAttribute("r", String(r));
+    ring.setAttribute("stroke", "var(--bd)");
+    svg.appendChild(ring);
+    if (!c.total) return;
+
+    var offset = 25;                       // start at 12 o'clock
+    for (var i = 0; i < ORDER.length; i++) {
+      var key = ORDER[i];
+      if (!c[key]) continue;
+      var pct = (c[key] / c.total) * 100;
+      var el = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      el.setAttribute("cx", "21"); el.setAttribute("cy", "21");
+      el.setAttribute("r", String(r));
+      el.setAttribute("stroke", COLOR[key]);
+      el.setAttribute("stroke-dasharray", pct + " " + (100 - pct));
+      el.setAttribute("stroke-dashoffset", String(offset));
+      svg.appendChild(el);
+      offset -= pct;
+    }
+
+    var legend = $("#rpt-legend");
+    if (legend) {
+      var html = "";
+      for (var j = 0; j < ORDER.length; j++) {
+        var k = ORDER[j];
+        var p = c.total ? Math.round((c[k] / c.total) * 100) : 0;
+        html += '<li><i style="background:' + COLOR[k] + '"></i>' + LABEL[k] +
+                ' <b>' + c[k] + '</b><span class="pct">' + p + '%</span></li>';
+      }
+      legend.innerHTML = html;
+    }
+  }
+
+  /* ---------- expand / collapse ---------- */
+
+  function toggleCase(el) { el.classList.toggle("open"); }
+
+  function syncExpandBtn() {
+    var btn = $("#rpt-expand");
+    if (!btn) return;
+    var shown = $$(".rpt-case").filter(function (c) { return c.style.display !== "none"; });
+    var allOpen = shown.length > 0 && shown.every(function (c) { return c.classList.contains("open"); });
+    btn.textContent = allOpen ? "Collapse all" : "Expand all";
+    btn.setAttribute("data-rpt-open", allOpen ? "1" : "0");
+  }
+
+  function toggleAll() {
+    var btn = $("#rpt-expand");
+    var open = !(btn && btn.getAttribute("data-rpt-open") === "1");
+    var shown = $$(".rpt-case").filter(function (c) { return c.style.display !== "none"; });
+    for (var i = 0; i < shown.length; i++) shown[i].classList.toggle("open", open);
+    syncExpandBtn();
+  }
+
+  /* ---------- lightbox ---------- */
+
+  function openLightbox(src) {
+    var box = document.createElement("div");
+    box.className = "rpt-lb";
+    var img = document.createElement("img");
+    img.src = src;
+    box.appendChild(img);
+    box.addEventListener("click", function () { box.remove(); });
+    document.body.appendChild(box);
+  }
+
+  /* ---------- footer + theme ---------- */
+
+  function renderFooter() {
+    var foot = $("#rpt-foot");
+    /* The footer lives in the tail template; a hard-killed report never gets one. */
+    if (!foot) {
+      foot = document.createElement("footer");
+      foot.className = "rpt-foot";
+      foot.id = "rpt-foot";
+      document.body.appendChild(foot);
+    }
+    var run = $("#rpt-run");
+    if (!run) { foot.textContent = "Running… (report is being written)"; return; }
+    var d;
+    try { d = JSON.parse(run.textContent); } catch (e) { foot.textContent = "Running…"; return; }
+    var c = d.counts || {};
+    var bits = [];
+    if (d.ended) bits.push("finished " + String(d.ended).replace("T", " ").slice(0, 19));
+    if (d.started && d.ended) {
+      var secs = (new Date(d.ended) - new Date(d.started)) / 1000;
+      if (isFinite(secs)) bits.push(secs.toFixed(2) + "s");
+    }
+    if (typeof d.exitstatus === "number") bits.push("exit " + d.exitstatus);
+    foot.className = "rpt-foot done";
+    foot.innerHTML = "<b>" + (c.total || 0) + "</b> tests · " +
+                     (c.passed || 0) + " passed · " + (c.failed || 0) + " failed · " +
+                     (c.skipped || 0) + " skipped" +
+                     (bits.length ? " · " + bits.join(" · ") : "");
+  }
+
+  function initTheme() {
+    var btn = $("#rpt-theme");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var dark = document.documentElement.classList.toggle("rpt-dark");
+      try { localStorage.setItem("rpt-theme", dark ? "dark" : "light"); } catch (e) {}
+    });
+  }
+
+  /* ---------- wire up ---------- */
+
+  function init() {
+    var host = $("#rpt-cases");
+    if (host && !$("#rpt-empty")) {
+      var empty = document.createElement("div");
+      empty.className = "rpt-empty";
+      empty.id = "rpt-empty";
+      empty.textContent = "No test case matches the current filter.";
+      host.parentNode.insertBefore(empty, host.nextSibling);
+    }
+
+    var filters = $("#rpt-filters");
+    if (filters) {
+      filters.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-rpt-filter]");
+        if (!btn) return;
+        filter = btn.getAttribute("data-rpt-filter");
+        $$("[data-rpt-filter]").forEach(function (b) { b.classList.toggle("on", b === btn); });
+        applyFilter();
+        syncExpandBtn();
+      });
+    }
+
+    var q = $("#rpt-q");
+    if (q) {
+      q.addEventListener("input", function () {
+        query = q.value.trim().toLowerCase();
+        applyFilter();
+        syncExpandBtn();
+      });
+      q.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { q.value = ""; query = ""; applyFilter(); }
+      });
+    }
+
+    var cases = $("#rpt-cases");
+    if (cases) {
+      cases.addEventListener("click", function (e) {
+        var img = e.target.closest(".rpt-shot img");
+        if (img) { openLightbox(img.src); return; }
+        var head = e.target.closest(".rpt-case-head");
+        if (head) { toggleCase(head.closest(".rpt-case")); syncExpandBtn(); }
+      });
+    }
+
+    var expand = $("#rpt-expand");
+    if (expand) expand.addEventListener("click", toggleAll);
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        var lb = $(".rpt-lb");
+        if (lb) lb.remove();
+      }
+    });
+
+    applyFilter();
+    updateCounts();
+    syncExpandBtn();
+    renderFooter();
+    initTheme();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+
+  /* Exposed so the Python side (or a future loader) can refresh after appending. */
+  window.RPT = { refresh: function () { applyFilter(); updateCounts(); syncExpandBtn(); renderFooter(); } };
+})();
+</script>
+<style>
+/* pytest-live-report — report stylesheet
+   Contract: every rule is scoped to .rpt-* / #rpt-* so the report never
+   collides with anything else. Cards are appended while pytest runs, so all
+   initial state must be class-driven, not data-driven. */
+
+:root{
+  --bg:#f6f7f9; --card:#ffffff; --card2:#fafbfc; --bd:#e3e6ea; --bd2:#d3d8de;
+  --tx:#1c1f23; --tx2:#5b636d; --tx3:#8b939e;
+  --ok:#1a7f4b; --okbg:#e7f6ee;
+  --err:#c62f38; --errbg:#fdecec;
+  --skip:#8b939e; --skipbg:#f0f1f3;
+  --code:#f4f5f7; --accent:#3b6fd4; --rad:10px;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Consolas,"Liberation Mono",monospace;
+}
+.rpt-dark{
+  --bg:#141619; --card:#1b1e22; --card2:#20242a; --bd:#2c3138; --bd2:#3a4048;
+  --tx:#e6e8eb; --tx2:#a8b0ba; --tx3:#767e89;
+  --ok:#4ec98a; --okbg:#12301f;
+  --err:#f4787f; --errbg:#3a1a1d;
+  --skip:#8b939e; --skipbg:#242830;
+  --code:#15181c; --accent:#6b9bf0;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+[hidden]{display:none !important}
+body{
+  background:var(--bg); color:var(--tx);
+  font:14px/1.55 var(--sans);
+  padding:0 16px 48px;
+  -webkit-font-smoothing:antialiased;
+}
+b{font-weight:600}
+
+/* ---------- page header ---------- */
+.rpt-top{padding:22px 0 10px}
+.rpt-title{margin:0;font-size:19px;font-weight:650;letter-spacing:-.01em}
+.rpt-meta{display:block;margin-top:5px;color:var(--tx3);font-size:12px}
+
+/* ---------- filter bar ---------- */
+.rpt-bar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  position:sticky;top:0;z-index:20;
+  padding:10px 0 10px;margin-bottom:14px;
+  background:var(--bg);border-bottom:1px solid var(--bd);
+}
+.rpt-filters{display:inline-flex;border:1px solid var(--bd);border-radius:99px;overflow:hidden;background:var(--card)}
+.rpt-filters button{
+  font:inherit;font-size:12px;font-weight:600;padding:5px 13px;cursor:pointer;
+  border:none;border-right:1px solid var(--bd);background:transparent;color:var(--tx2);
+}
+.rpt-filters button:last-child{border-right:none}
+.rpt-filters button:hover{background:var(--card2)}
+.rpt-filters button.on{background:var(--accent);color:#fff}
+.rpt-filters button b{font-weight:600;opacity:.85;margin-left:2px}
+#rpt-q{
+  font:inherit;font-size:12.5px;padding:6px 12px;border-radius:99px;
+  border:1px solid var(--bd);background:var(--card);color:var(--tx);
+  width:220px;outline:none;
+}
+#rpt-q:focus{border-color:var(--accent)}
+#rpt-expand,#rpt-theme{
+  font:inherit;font-size:12px;font-weight:600;padding:6px 13px;cursor:pointer;
+  border-radius:99px;border:1px solid var(--bd);background:var(--card);color:var(--tx2);
+  white-space:nowrap;
+}
+#rpt-expand:hover,#rpt-theme:hover{background:var(--card2)}
+#rpt-theme{margin-left:auto;padding:6px 11px}
+
+/* ---------- overview / pie ---------- */
+.rpt-overview{
+  display:flex;align-items:center;gap:28px;flex-wrap:wrap;
+  background:var(--card);border:1px solid var(--bd);border-radius:var(--rad);
+  padding:16px 22px;margin-bottom:16px;
+}
+.rpt-pie{width:104px;height:104px;transform:rotate(-90deg);flex:0 0 auto}
+.rpt-pie circle{fill:none;stroke-width:6}
+.rpt-legend{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.rpt-legend li{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tx2)}
+.rpt-legend i{width:9px;height:9px;border-radius:3px;display:inline-block}
+.rpt-legend b{color:var(--tx);font-weight:600}
+.rpt-legend .pct{color:var(--tx3);font-variant-numeric:tabular-nums}
+.rpt-totals{margin-left:auto;text-align:right;color:var(--tx3);font-size:12px}
+.rpt-totals b{display:block;font-size:26px;font-weight:650;color:var(--tx);line-height:1.15}
+
+/* ---------- case card ---------- */
+.rpt-case{
+  background:var(--card);border:1px solid var(--bd);border-left:3px solid var(--bd2);
+  border-radius:var(--rad);margin-bottom:10px;overflow:hidden;
+}
+.rpt-case[data-rpt-status="passed"]{border-left-color:var(--ok)}
+.rpt-case[data-rpt-status="failed"]{border-left-color:var(--err)}
+.rpt-case[data-rpt-status="skipped"]{border-left-color:var(--skip)}
+
+.rpt-case-head{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:11px 16px;cursor:pointer;user-select:none;
+}
+.rpt-case-head:hover{background:var(--card2)}
+.rpt-chev{
+  flex:0 0 auto;color:var(--tx3);font-size:10px;
+  transition:transform .14s ease;transform:rotate(0deg);
+}
+.rpt-case.open .rpt-chev{transform:rotate(90deg)}
+
+.rpt-badge{
+  flex:0 0 auto;font-size:10px;font-weight:700;letter-spacing:.06em;
+  padding:2px 7px;border-radius:5px;text-transform:uppercase;
+}
+.rpt-case[data-rpt-status="passed"] .rpt-badge{background:var(--okbg);color:var(--ok)}
+.rpt-case[data-rpt-status="failed"] .rpt-badge{background:var(--errbg);color:var(--err)}
+.rpt-case[data-rpt-status="skipped"] .rpt-badge{background:var(--skipbg);color:var(--skip)}
+
+.rpt-name{font-weight:600;font-size:13.5px}
+.rpt-id{color:var(--tx3);font-size:11.5px;font-family:var(--mono);word-break:break-all}
+.rpt-case[data-rpt-name="1"] .rpt-name{color:var(--tx2);font-weight:500}
+.rpt-dur{margin-left:auto;color:var(--tx3);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.rpt-case-body{display:none;padding:2px 16px 14px}
+.rpt-case.open .rpt-case-body{display:block}
+
+.rpt-desc{
+  color:var(--tx2);font-size:12.5px;margin:0 0 10px;
+  padding-left:10px;border-left:2px solid var(--bd2);
+  white-space:pre-wrap;word-break:break-word;
+}
+.rpt-when{
+  display:flex;gap:16px;flex-wrap:wrap;
+  color:var(--tx3);font-size:11.5px;
+  font-variant-numeric:tabular-nums;
+  padding:7px 0;margin-bottom:10px;border-bottom:1px solid var(--bd);
+}
+
+/* ---------- error block ---------- */
+.rpt-error{
+  border:1px solid var(--err);border-radius:8px;overflow:hidden;
+  background:var(--errbg);margin-bottom:12px;
+}
+.rpt-error-head{
+  padding:9px 13px;font-weight:600;font-size:12.5px;color:var(--err);
+  border-bottom:1px solid var(--err);word-break:break-word;
+}
+.rpt-error-head:empty{display:none}
+.rpt-tb{
+  margin:0;padding:11px 13px;background:var(--code);color:var(--tx);
+  font:11.5px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;
+  max-height:460px;overflow:auto;
+}
+.rpt-skipwhy{color:var(--tx2);font-size:12.5px;padding:8px 0}
+.rpt-skipwhy b{color:var(--tx)}
+
+/* ---------- streamed content (report.log / step / shot) ---------- */
+.rpt-log{margin-top:4px}
+.rpt-log>summary{
+  cursor:pointer;font-size:12px;font-weight:600;color:var(--tx2);
+  padding:5px 0;user-select:none;
+}
+.rpt-log>summary:hover{color:var(--tx)}
+.rpt-body{
+  padding:8px 11px;background:var(--code);border:1px solid var(--bd);
+  border-radius:7px;font-family:var(--mono);font-size:12px;
+}
+.rpt-line{display:flex;gap:9px;padding:1px 0;white-space:pre-wrap;word-break:break-word}
+.rpt-ts{color:var(--tx3);flex:0 0 auto;font-size:11px;font-variant-numeric:tabular-nums}
+.rpt-msg{flex:1 1 auto;min-width:0}
+
+.rpt-step{border-left:2px solid var(--bd2);padding-left:9px;margin:5px 0}
+.rpt-step-h{font-weight:600;color:var(--tx2);margin-bottom:2px}
+
+.rpt-shot{margin:9px 0}
+.rpt-shot img{
+  display:block;max-width:100%;height:auto;
+  border:1px solid var(--bd);border-radius:7px;cursor:zoom-in;
+}
+.rpt-shot figcaption{color:var(--tx3);font-size:11.5px;margin-top:4px;font-family:var(--sans)}
+
+/* ---------- attachments ---------- */
+.rpt-attach{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin:6px 0;padding:6px 10px;
+  background:var(--card2);border:1px solid var(--bd);border-radius:7px;
+  font-size:12px;
+}
+.rpt-attach-link{color:var(--accent);font-weight:600;text-decoration:none;word-break:break-all}
+.rpt-attach-link:hover{text-decoration:underline}
+.rpt-attach-note{color:var(--tx2)}
+.rpt-attach-meta{
+  margin-left:auto;color:var(--tx3);white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+
+/* semantic line colours, produced by report.log(color=...) */
+.rpt-c-ok{color:var(--ok)}
+.rpt-c-warn{color:#b26a00}
+.rpt-c-err{color:var(--err)}
+.rpt-c-inf{color:var(--accent)}
+.rpt-c-mut{color:var(--tx3)}
+.rpt-b{font-weight:700}
+.rpt-code{background:var(--card2);border:1px solid var(--bd2);border-radius:4px;padding:0 4px}
+
+/* ---------- image lightbox ---------- */
+.rpt-lb{
+  position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.82);
+  display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out;
+}
+.rpt-lb img{max-width:100%;max-height:100%;border-radius:6px}
+
+/* ---------- footer / empty state ---------- */
+.rpt-foot{padding:22px 0 0;color:var(--tx3);font-size:12px}
+.rpt-foot.done{color:var(--tx2)}
+.rpt-foot b{color:var(--tx)}
+.rpt-empty{
+  display:none;padding:34px 0;text-align:center;color:var(--tx3);font-size:13px;
+}
+
+@media (max-width:640px){
+  #rpt-q{width:100%;order:5}
+  .rpt-totals{display:none}
+}
+
+</style>
+</head>
+<body>
+
+<header class="rpt-top">
+  <h1 class="rpt-title">pytest report</h1>
+  <span class="rpt-meta">pytest=9.1.1 · python=3.12.12 · platform=windows · rootdir=.</span>
+</header>
+
+<div class="rpt-bar">
+  <div class="rpt-filters" id="rpt-filters">
+    <button type="button" data-rpt-filter="all" class="on">All <b>0</b></button>
+    <button type="button" data-rpt-filter="passed">Passed <b>0</b></button>
+    <button type="button" data-rpt-filter="failed">Failed <b>0</b></button>
+    <button type="button" data-rpt-filter="skipped">Skipped <b>0</b></button>
+  </div>
+  <input id="rpt-q" type="search" autocomplete="off" spellcheck="false" placeholder="Search test name…">
+  <button type="button" id="rpt-expand">Expand all</button>
+  <button type="button" id="rpt-theme" title="Toggle theme">◐</button>
+</div>
+
+<div class="rpt-overview" id="rpt-overview">
+  <svg class="rpt-pie" id="rpt-pie" viewBox="0 0 42 42" role="img" aria-label="Test status distribution"></svg>
+  <ul class="rpt-legend" id="rpt-legend"></ul>
+  <div class="rpt-totals" id="rpt-totals"></div>
+</div>
+
+<main id="rpt-cases">
+<section class="rpt-case" data-rpt-status="passed" data-rpt-name="test_addition test_demo.py::test_addition" data-rpt-duration="0.00">
+<div class="rpt-case-head">
+<span class="rpt-chev">&#9654;</span>
+<span class="rpt-badge">PASSED</span>
+<span class="rpt-name">test_addition</span>
+<span class="rpt-id">test_demo.py::test_addition</span>
+<span class="rpt-dur">0.00s</span>
+</div>
+<div class="rpt-case-body">
+<div class="rpt-when">
+<span>Start 10:33:19</span>
+<span>End 10:33:19</span>
+<span>Duration 0.00s</span>
+</div>
+<details class="rpt-log" open><summary>Log (1)</summary>
+<div class="rpt-body">
+<div class="rpt-line"><span class="rpt-ts">10:33:19</span><span class="rpt-msg">2 + 2 = 4</span></div>
+</div>
+</details>
+</div>
+<script type="application/json" class="rpt-case-json">{"v":1,"nodeid":"test_demo.py::test_addition","name":"test_addition","desc":"","status":"passed","duration":0.0,"started":"2026-12-05T10:33:19.722845+08:00","finished":"2026-12-05T10:33:19.723844+08:00","error":"","traceback":"","skip_reason":"","logs":[{"ts":"10:33:19","text":"2 + 2 = 4"}],"shots":[],"attachments":[]}</script>
+</section>
+<section class="rpt-case" data-rpt-status="failed" data-rpt-name="test_intentional_failure test_demo.py::test_intentional_failure" data-rpt-duration="0.00">
+<div class="rpt-case-head">
+<span class="rpt-chev">&#9654;</span>
+<span class="rpt-badge">FAILED</span>
+<span class="rpt-name">test_intentional_failure</span>
+<span class="rpt-id">test_demo.py::test_intentional_failure</span>
+<span class="rpt-dur">0.00s</span>
+</div>
+<div class="rpt-case-body">
+<div class="rpt-when">
+<span>Start 10:33:19</span>
+<span>End 10:33:19</span>
+<span>Duration 0.00s</span>
+</div>
+<div class="rpt-error">
+<div class="rpt-error-head">assert (2 * 3) == 7</div>
+<pre class="rpt-tb">def test_intentional_failure() -&gt; None:
+&gt;       assert 2 * 3 == 7
+E       assert (2 * 3) == 7
+
+test_demo.py:12: AssertionError</pre>
+</div>
+</div>
+<script type="application/json" class="rpt-case-json">{"v":1,"nodeid":"test_demo.py::test_intentional_failure","name":"test_intentional_failure","desc":"","status":"failed","duration":0.0,"started":"2026-12-05T10:33:19.723844+08:00","finished":"2026-12-05T10:33:19.792328+08:00","error":"assert (2 * 3) == 7","traceback":"def test_intentional_failure() -> None:\n>       assert 2 * 3 == 7\nE       assert (2 * 3) == 7\n\ntest_demo.py:12: AssertionError","skip_reason":"","logs":[],"shots":[],"attachments":[]}</script>
+</section>
+<section class="rpt-case" data-rpt-status="skipped" data-rpt-name="test_skipped test_demo.py::test_skipped" data-rpt-duration="0.00">
+<div class="rpt-case-head">
+<span class="rpt-chev">&#9654;</span>
+<span class="rpt-badge">SKIPPED</span>
+<span class="rpt-name">test_skipped</span>
+<span class="rpt-id">test_demo.py::test_skipped</span>
+<span class="rpt-dur">0.00s</span>
+</div>
+<div class="rpt-case-body">
+<div class="rpt-when">
+<span>Start 10:33:19</span>
+<span>End 10:33:19</span>
+<span>Duration 0.00s</span>
+</div>
+<div class="rpt-skipwhy">Skip reason: <b>Demonstrate a skipped test</b></div>
+</div>
+<script type="application/json" class="rpt-case-json">{"v":1,"nodeid":"test_demo.py::test_skipped","name":"test_skipped","desc":"","status":"skipped","duration":0.0,"started":"2026-12-05T10:33:19.792328+08:00","finished":"2026-12-05T10:33:19.793328+08:00","error":"","traceback":"","skip_reason":"Demonstrate a skipped test","logs":[],"shots":[],"attachments":[]}</script>
+</section>
+</main>
+
+<div class="rpt-empty" id="rpt-empty"></div>
+
+<footer class="rpt-foot" id="rpt-foot">Running…</footer>
+
+<script type="application/json" id="rpt-run">{"v":1,"complete":true,"exitstatus":1,"counts":{"total":3,"passed":1,"failed":1,"skipped":1},"started":"2026-12-05T10:33:19.710817+08:00","ended":"2026-12-05T10:33:19.794327+08:00","env":{"pytest":"9.1.1","python":"3.12.12","platform":"windows","rootdir":"."}}</script>
+</body>
+</html>

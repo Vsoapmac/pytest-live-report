@@ -1,0 +1,73 @@
+<!doctype html>
+{% assign english = false %}
+{% if page.lang == 'en' %}{% assign english = true %}{% endif %}
+<html lang="{{ page.lang | default: site.lang | escape }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | escape }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&amp;family=Noto+Sans+SC:wght@400;700&amp;display=swap">
+  <link rel="stylesheet" href="{{ '/assets/swiss.css' | relative_url }}">
+  <script defer src="{{ '/assets/language.js' | relative_url }}"></script>
+  <script defer src="{{ '/assets/copy.js' | relative_url }}"></script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="bar">
+      <a class="brand label" href="{{ page.url | relative_url }}">{{ site.title | escape }}</a>
+      {% if english %}
+      <nav class="languages label" aria-label="Documentation language">
+        <a data-language-switch href="{{ '/' | relative_url }}" lang="zh-CN" hreflang="zh-CN">中文</a>
+        <span aria-current="page">English</span>
+      </nav>
+      {% else %}
+      <nav class="languages label" aria-label="文档语言">
+        <span aria-current="page">中文</span>
+        <a data-language-switch href="{{ '/en/' | relative_url }}" lang="en" hreflang="en">English</a>
+      </nav>
+      {% endif %}
+    </header>
+    <main>
+      <div class="mast grid">
+        <div class="hero">
+          <span class="label section-label">Python / pytest</span>
+          <h1>pytest-<wbr>live-<wbr>report</h1>
+          <p>{{ page.lead | escape }}</p>
+          <div class="actions">
+            <a class="action label" href="#quick-start">{% if english %}Quick start{% else %}快速上手{% endif %}</a>
+            <a class="action label" href="{{ '/demo-report.html' | relative_url }}">{% if english %}Open sample report{% else %}打开示例报告{% endif %}</a>
+          </div>
+        </div>
+        <div class="poster">
+          <span class="label">{% if english %}Sample report / Three tests{% else %}示例报告 / 三条用例{% endif %}</span>
+          <ul lang="en">
+            <li>1 passed</li>
+            <li>1 failed</li>
+            <li>1 skipped</li>
+          </ul>
+        </div>
+      </div>
+      <div class="body-grid grid">
+        {% capture index_label %}{% if english %}On this page{% else %}文档目录{% endif %}{% endcapture %}
+        <nav class="index" aria-label="{{ index_label }}">
+          <span class="label section-label">{{ index_label }}</span>
+          <ol>
+            <li><a href="#intro"><span class="label" aria-hidden="true">01</span>{% if english %}Introduction{% else %}简介{% endif %}</a></li>
+            <li><a href="#install"><span class="label" aria-hidden="true">02</span>{% if english %}Installation{% else %}安装{% endif %}</a></li>
+            <li><a href="#quick-start"><span class="label" aria-hidden="true">03</span>{% if english %}Quick start{% else %}快速上手{% endif %}</a></li>
+            <li><a href="#api-reference"><span class="label" aria-hidden="true">04</span>{% if english %}API usage{% else %}API 用法{% endif %}</a></li>
+          </ol>
+        </nav>
+        <article class="content">
+          {{ content }}
+        </article>
+      </div>
+    </main>
+    <footer class="foot">
+      <a href="https://github.com/Vsoapmac/pytest-live-report">{% if english %}View GitHub repository{% else %}查看 GitHub 仓库{% endif %}</a>
+    </footer>
+  </div>
+</body>
+</html>

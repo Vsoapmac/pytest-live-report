@@ -1,5 +1,7 @@
 # pytest-live-report
 
+[中文文档](https://vsoapmac.github.io/pytest-live-report/) · [English documentation](https://vsoapmac.github.io/pytest-live-report/en/)
+
 A pytest plugin that writes its HTML report **while your tests run**, one card per
 test case, straight into a single self-contained file.
 

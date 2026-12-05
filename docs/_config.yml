@@ -1,0 +1,5 @@
+title: pytest-live-report
+lang: zh-CN
+markdown: kramdown
+kramdown:
+  input: GFM
